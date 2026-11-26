@@ -152,7 +152,26 @@ Chạy `touch .env.local && docker compose -p k5-day14-docker up -d --build`, c�
 
 ## Part 3: Cloud Deployment
 
-*(Chờ hoàn thành CP6)*
+### Exercise 3.2: Deploy Agent Part 6 (`06-lab-complete/`) lên Render
+
+- **Public URL:** https://k5-l3b-day14-ngominhcuong-2a202603954.onrender.com
+- **Chi tiết triển khai & lệnh test:** xem [DEPLOYMENT.md](DEPLOYMENT.md)
+- **Screenshots:** [dashboard.png](screenshots/dashboard.png), [running.png](screenshots/running.png), [test.png](screenshots/test.png)
+
+### So sánh `railway.toml` vs `render.yaml`
+
+| Tiêu chí | `railway.toml` (Railway) | `render.yaml` (Render Blueprint) |
+| --- | --- | --- |
+| **Định dạng & phạm vi** | File TOML cấu hình **một service** (`[build]`, `[deploy]`). Các add-on như Redis thường tạo riêng trên dashboard/CLI rồi nối biến. | File YAML theo chuẩn **Infrastructure as Code (Blueprint)**, khai báo được **cả stack nhiều service** (`web`, `keyvalue`/`redis`, `postgres`) trong cùng 1 file. |
+| **Build & Start** | Khai báo `builder = "DOCKERFILE"` (hoặc `NIXPACKS`) và `startCommand = "uvicorn ... --port $PORT"`. | Khai báo `runtime: docker` (hoặc `python` kèm `buildCommand`/`startCommand`), hỗ trợ `rootDir` và `dockerfilePath` khi code nằm ở thư mục con. |
+| **Health check & Restart** | `healthcheckPath = "/health"`, `healthcheckTimeout`, `restartPolicyType = "ON_FAILURE"`, `restartPolicyMaxRetries`. | `healthCheckPath: /health`, `autoDeploy: true`, chọn rõ `region` (vd `singapore`) và `plan` (`free`, `starter`…). |
+| **Quản lý biến môi trường & Secret** | Không khai báo env vars trong `railway.toml`; đặt qua `railway variables set` hoặc Railway Dashboard. | Khai báo thẳng mục `envVars`: giá trị thường ghi `value`, secret dùng `generateValue: true` hoặc `sync: false`, và nối tự động sang Redis bằng `fromService`. |
+
+*Lý do khác nhau:* Railway ưu tiên trải nghiệm tối giản (config nhẹ cho từng service, quản lý biến/add-on tập trung ở CLI/dashboard), trong khi Render hướng tới IaC khai báo trọn gói toàn bộ kiến trúc (`services` + `envVars` + `fromService`) để đồng bộ trực tiếp từ Git.
+
+### Exercise 3.3: Mô tả CI/CD Pipeline GCP Cloud Run (`cloudbuild.yaml` & `service.yaml`)
+
+Pipeline trong `03-cloud-deployment/production-cloud-run/cloudbuild.yaml` tự động chạy khi push lên nhánh `main` gồm **4 bước tuần tự** (`waitFor`): (1) **Test** chạy `pytest` trong container `python:3.11-slim`; (2) **Build** đóng gói Docker image gắn 2 tag (`$COMMIT_SHA` và `latest`) có tận dụng `--cache-from`; (3) **Push** đẩy image lên Container Registry (`gcr.io/$PROJECT_ID/ai-agent`); và (4) **Deploy** chạy `gcloud run deploy` lên region `asia-southeast1` với `min-instances=1` (tránh cold start), `max-instances=10`, giới hạn `1 CPU / 512Mi RAM`, và inject secret từ **Secret Manager** (`--set-secrets`) thay vì hardcode. File `service.yaml` định nghĩa cấu hình tương ứng dạng IaC (Knative `Service`) bổ sung `containerConcurrency: 80` cùng `livenessProbe` (`/health`) và `startupProbe` (`/ready`).
 
 ---
 
@@ -333,3 +352,6 @@ Kết quả chạy `python check_production_ready.py` (chế độ đầy đủ 
 | CP3 | Part 4 — API Security | Kiểm chứng API Key (`develop`) và JWT + Rate Limiting (`production`) | Chạy thực tế trong WSL2, ghi nhận `curl -i` cho `401`/`200`/`429` (đã che JWT token) và đối chiếu `auth.py`, `rate_limiter.py`, `cost_guard.py` |
 | CP4 | Part 5 — Scaling & Reliability | Chạy stack 3 instance với Nginx + Redis và kiểm tra stateless | Chạy `docker compose -p k5-day14-scaling up -d --build --scale agent=3` + `test_stateless.py`, xác nhận 5 request chia đều qua 3 instance và giữ đủ 10 message history trong Redis |
 | CP5 | Part 6 — Final Project | Hoàn thiện 11 file `TODO` trong `06-lab-complete/` theo bảng hợp đồng | Implement `config.py`, `redis_client.py`, `auth.py`, `rate_limiter.py`, `cost_guard.py`, `main.py`, `Dockerfile`, `docker-compose.yml`, `.dockerignore`, `.env.example`, `render.yaml`; tự kiểm bằng `python check_production_ready.py` đạt **`PASS 12/12` (42/42 checks)** |
+| CP6 | Part 3 — Cloud Deployment | Hướng dẫn deploy `06-lab-complete/` + Redis lên Render, viết `DEPLOYMENT.md` và so sánh Railway/Render/Cloud Run | Đã tự cấu hình Key Value (Redis) + Web Service (Docker) trên Render Dashboard, xác minh public URL `/health` (200), `/ready` (200), `/ask` không key (401) và có key (200) |
+| CP7 | Part 7 Bước 1 — Benchmark & Eval local | Thêm metric `agent_question_length_chars`, chạy load test 4 mức concurrency + 3 mức `MOCK_SLOW_RATE`, sửa `KNOWLEDGE_BASE` và chạy eval | Chạy thực tế sinh đủ 10 file JSON trong `reports/`, đạt `23/23 (100.0%)` không regression (`eval_v2_fixed.json`), điền mục 1–3 của `BENCHMARK_REPORT.md` khớp 100% file JSON |
+| CP8 | Part 7 Bước 2 — Observability Stack | Sửa `PYTHONUSERBASE` trong `production/Dockerfile`, chạy `promtool`, Locust headless `scale=1` vs `scale=3`, lấy trace/log và kích hoạt ≥ 2 alerts firing | Chạy thực tế xuất `scale_1_stats.csv` & `scale_3_stats.csv`, trích `trace_id` chậm (`e9f804e58f388e0473e8e628e236b964`) & lỗi (`a200b7bc2fff9661713d31b1a2c66772`), kích hoạt firing `AgentInstanceDown` + `LLMCostBurnRateHigh` (+ `AgentHighErrorRate`) và điền đủ `BENCHMARK_REPORT.md` |
